@@ -66,3 +66,43 @@ func TestCarbonTransformUsesMappedModelForThinking(t *testing.T) {
 	require.NotContains(t, string(data), `thinkingBudget`)
 	require.NotContains(t, string(data), `stopSequences`)
 }
+
+func TestGemini4ThinkingLevelTiers(t *testing.T) {
+	tests := []struct {
+		name      string
+		model     string
+		body      string
+		wantLevel string
+		thoughts  bool
+	}{
+		{"hydrogen low", "gemini-4-hydrogen", `{"output_config":{"effort":"low"}}`, "low", false},
+		{"hydrogen medium", "gemini-4-hydrogen", `{"output_config":{"effort":"medium"}}`, "medium", false},
+		{"hydrogen high", "gemini-4-hydrogen", `{"output_config":{"effort":"high"}}`, "high", false},
+		{"hydrogen xhigh", "gemini-4-hydrogen", `{"output_config":{"effort":"xhigh"}}`, "xhigh", false},
+		{"hydrogen max -> xhigh", "gemini-4-hydrogen", `{"output_config":{"effort":"max"}}`, "xhigh", false},
+		{"neon medium", "gemini-4-neon", `{"output_config":{"effort":"medium"}}`, "medium", false},
+		{"neon xhigh", "gemini-4-neon", `{"output_config":{"effort":"xhigh"}}`, "xhigh", false},
+		{"neon max -> xhigh", "gemini-4-neon", `{"output_config":{"effort":"max"}}`, "xhigh", false},
+		{"carbon xhigh -> high", "gemini-4-carbon", `{"output_config":{"effort":"xhigh"}}`, "high", false},
+		{"argon medium", "gemini-4-argon", `{"output_config":{"effort":"medium"}}`, "medium", false},
+		{"argon xhigh -> high", "gemini-4-argon", `{"output_config":{"effort":"xhigh"}}`, "high", false},
+		{"hydrogen tiered xhigh keeps name tier", "gemini-4-hydrogen-xhigh", `{"thinking":{"type":"enabled","budget_tokens":32768},"output_config":{"effort":"low"}}`, "", true},
+		{"argon tiered medium keeps name tier", "gemini-4-argon-medium", `{"thinking":{"type":"enabled","budget_tokens":32768},"output_config":{"effort":"low"}}`, "", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var req ClaudeRequest
+			require.NoError(t, json.Unmarshal([]byte(tt.body), &req))
+			req.Model = tt.model
+			req.MaxTokens = 1000
+			config := buildGenerationConfig(&req)
+			data, err := json.Marshal(config)
+			require.NoError(t, err)
+			require.NotContains(t, string(data), "thinkingBudget")
+			require.Empty(t, config.StopSequences)
+			require.NotNil(t, config.ThinkingConfig)
+			require.Equal(t, tt.wantLevel, config.ThinkingConfig.ThinkingLevel)
+			require.Equal(t, tt.thoughts, config.ThinkingConfig.IncludeThoughts)
+		})
+	}
+}

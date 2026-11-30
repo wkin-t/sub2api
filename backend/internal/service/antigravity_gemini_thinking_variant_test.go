@@ -37,6 +37,7 @@ func TestGeminiThinkingLevelFromBody(t *testing.T) {
 		{"budget 24576", `{"generationConfig":{"thinkingConfig":{"thinkingBudget":24576}}}`, "high"},
 		{"thinkingLevel wins over budget", `{"generationConfig":{"thinkingConfig":{"thinkingBudget":24576,"thinkingLevel":"low"}}}`, "low"},
 		{"thinkingLevel medium", `{"generationConfig":{"thinkingConfig":{"thinkingLevel":"MEDIUM"}}}`, "medium"},
+		{"thinkingLevel xhigh", `{"generationConfig":{"thinkingConfig":{"thinkingLevel":"XHIGH"}}}`, "xhigh"},
 		{"invalid json", `{"generationConfig":`, "high"},
 	}
 	for _, tt := range tests {
@@ -214,5 +215,29 @@ func TestGetMappedModelResolvesBareGeminiModelForAllEntrypoints(t *testing.T) {
 
 	t.Run("unsupported model still reports unsupported", func(t *testing.T) {
 		require.Empty(t, svc.getMappedModel(account, "gemini-9.9-flash"))
+	})
+
+	t.Run("xhigh variant selected when present and degrades to high when absent", func(t *testing.T) {
+		hydrogenAccount := newAntigravityAccountWithMapping(map[string]string{
+			"gemini-4-hydrogen-low":    "gemini-4-hydrogen-low",
+			"gemini-4-hydrogen-medium": "gemini-4-hydrogen-medium",
+			"gemini-4-hydrogen-high":   "gemini-4-hydrogen-high",
+			"gemini-4-hydrogen-xhigh":  "gemini-4-hydrogen-xhigh",
+		})
+		require.Equal(t, "xhigh", geminiThinkingLevelFromClaudeBody([]byte(`{"output_config":{"effort":"xhigh"}}`), nil))
+		require.Equal(t, "xhigh", geminiThinkingLevelFromClaudeBody([]byte(`{"output_config":{"effort":"max"}}`), nil))
+		got, matched := resolveGeminiThinkingVariantForLevel(hydrogenAccount, "gemini-4-hydrogen", "xhigh")
+		require.True(t, matched)
+		require.Equal(t, "gemini-4-hydrogen-xhigh", got)
+
+		// Already -xhigh suffixed stays untouched.
+		got, matched = resolveGeminiThinkingVariantForLevel(hydrogenAccount, "gemini-4-hydrogen-xhigh", "low")
+		require.False(t, matched)
+		require.Empty(t, got)
+
+		// Models without -xhigh degrade to -high.
+		got, matched = resolveGeminiThinkingVariantForLevel(account, "gemini-3.8-flash", "xhigh")
+		require.True(t, matched)
+		require.Equal(t, "gemini-3.8-flash-high", got)
 	})
 }

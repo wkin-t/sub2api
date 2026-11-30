@@ -77,12 +77,13 @@ func geminiModelNameCarriesThinkingTier(model string) bool {
 // claudeThinkingIntent 是 Anthropic 请求体里与思考相关的意图。
 type claudeThinkingIntent struct {
 	thinkingType string // enabled / adaptive / disabled / 空
-	tier         string // minimal / low / medium / high / 空
+	tier         string // minimal / low / medium / high / xhigh / 空
 	budgetTokens int    // thinking.type=enabled 时的 budget_tokens
 }
 
 // parseClaudeThinkingIntent 读取 Anthropic 请求的思考参数。thinking.type=disabled 优先于
-// output_config.effort；effort 归一到 minimal/low/medium/high，未识别的取值视为未指定。
+// output_config.effort；effort 归一到 minimal/low/medium/high/xhigh（xhigh 与 max 保留为
+// xhigh，由 geminiThinkingLevelFor 按具体模型决定透传 xhigh 还是降级到 high），未识别的取值视为未指定。
 func parseClaudeThinkingIntent(claudeBody []byte) claudeThinkingIntent {
 	intent := claudeThinkingIntent{
 		thinkingType: strings.ToLower(strings.TrimSpace(gjson.GetBytes(claudeBody, "thinking.type").String())),
@@ -98,8 +99,10 @@ func parseClaudeThinkingIntent(claudeBody []byte) claudeThinkingIntent {
 		intent.tier = "low"
 	case "medium":
 		intent.tier = "medium"
-	case "high", "xhigh", "max":
+	case "high":
 		intent.tier = "high"
+	case "xhigh", "max":
+		intent.tier = "xhigh"
 	}
 	if intent.thinkingType == "enabled" {
 		intent.budgetTokens = int(gjson.GetBytes(claudeBody, "thinking.budget_tokens").Int())
@@ -117,9 +120,33 @@ func claudeRequestEnablesThinking(claudeBody []byte) bool {
 	}
 }
 
+func matchesGeminiModelFamily(name, family string) bool {
+	return name == family || strings.HasPrefix(name, family+"-")
+}
+
+// geminiModelSupportsXHighThinkingLevel 判断上游 Gemini 模型是否支持 xhigh 思考档位：
+// Gemini 4 Hydrogen 与 Neon 支持 low/medium/high/xhigh 四档。
+func geminiModelSupportsXHighThinkingLevel(name string) bool {
+	return matchesGeminiModelFamily(name, "gemini-4-hydrogen") ||
+		matchesGeminiModelFamily(name, "gemini-4-neon")
+}
+
+// geminiModelSupportsMediumThinkingLevel 判断上游 Gemini 模型是否支持 medium 思考档位：
+// Flash 系列、Gemini 3.1 Pro 以及 Gemini 4 全系（Hydrogen/Neon/Carbon/Argon）均支持 medium。
+func geminiModelSupportsMediumThinkingLevel(name string) bool {
+	return strings.Contains(name, "flash") ||
+		matchesGeminiModelFamily(name, "gemini-3.1-pro") ||
+		matchesGeminiModelFamily(name, "gemini-4-hydrogen") ||
+		matchesGeminiModelFamily(name, "gemini-4-neon") ||
+		matchesGeminiModelFamily(name, "gemini-4-carbon") ||
+		matchesGeminiModelFamily(name, "gemini-4-argon")
+}
+
 // geminiThinkingLevelFor 把思考意图映射为 thinkingLevel；返回空串表示交给模型默认档位。
-// minimal 只发给 flash 系列，其余模型用 low；medium 只发给 flash 系列、Gemini 3.1 Pro
-// 与 Gemini 4 Carbon，其余模型用 high。未指定档位时保留上游默认值。
+// - minimal 只发给 flash 系列，其余模型降到 low；
+// - medium 发给 flash 系列、Gemini 3.1 Pro 与 Gemini 4（Hydrogen/Neon/Carbon/Argon），其余模型用 high；
+// - xhigh 只发给 Gemini 4 Hydrogen/Neon，其余模型降到 high；
+// - 未指定档位时保留上游默认值。
 func geminiThinkingLevelFor(model string, intent claudeThinkingIntent) string {
 	tier := intent.tier
 	if tier == "" && intent.budgetTokens > 0 {
@@ -137,7 +164,10 @@ func geminiThinkingLevelFor(model string, intent claudeThinkingIntent) string {
 	if tier == "minimal" && !isFlash {
 		tier = "low"
 	}
-	if tier == "medium" && !isFlash && !strings.HasPrefix(name, "gemini-3.1-pro") && name != "gemini-4-carbon" {
+	if tier == "medium" && !geminiModelSupportsMediumThinkingLevel(name) {
+		tier = "high"
+	}
+	if tier == "xhigh" && !geminiModelSupportsXHighThinkingLevel(name) {
 		tier = "high"
 	}
 	return tier
@@ -166,7 +196,7 @@ func geminiThinkingBudgetFor(model string, intent claudeThinkingIntent) (budget 
 		budget = 1024
 	case "medium":
 		budget = 8192
-	case "high":
+	case "high", "xhigh":
 		budget = maxBudget
 	default:
 		if intent.budgetTokens <= 0 {

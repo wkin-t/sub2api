@@ -47,12 +47,32 @@ func TestApplyGeminiCompatThinkingConfig(t *testing.T) {
 		{name: "carbon low", model: "gemini-4-carbon", claudeBody: `{"output_config":{"effort":"low"}}`, wantLevel: "low"},
 		{name: "carbon medium", model: "models/gemini-4-carbon", claudeBody: `{"output_config":{"effort":"medium"}}`, wantLevel: "medium"},
 		{name: "carbon high", model: "gemini-4-carbon", claudeBody: `{"output_config":{"effort":"high"}}`, wantLevel: "high"},
+		{name: "carbon xhigh clamps to high", model: "gemini-4-carbon", claudeBody: `{"output_config":{"effort":"xhigh"}}`, wantLevel: "high"},
+		{name: "carbon max clamps to high", model: "gemini-4-carbon", claudeBody: `{"output_config":{"effort":"max"}}`, wantLevel: "high"},
 		{name: "carbon medium budget", model: "gemini-4-carbon", claudeBody: `{"thinking":{"type":"enabled","budget_tokens":4096}}`, wantLevel: "medium"},
 		{name: "carbon cannot disable thinking", model: "gemini-4-carbon", claudeBody: `{"thinking":{"type":"disabled"}}`, wantLevel: "low"},
 		{name: "carbon preserves upstream default", model: "gemini-4-carbon", claudeBody: `{}`, wantNoConfig: true},
-		{name: "gemini 4 uses level", model: "gemini-4-argon", claudeBody: `{"output_config":{"effort":"low"}}`, wantLevel: "low"},
-		{name: "medium outside verified models becomes high", model: "gemini-4-argon", claudeBody: `{"output_config":{"effort":"medium"}}`, wantLevel: "high"},
-		{name: "medium budget outside verified models becomes high", model: "gemini-4-argon", claudeBody: `{"thinking":{"type":"enabled","budget_tokens":4096}}`, wantLevel: "high"},
+		{name: "argon low", model: "gemini-4-argon", claudeBody: `{"output_config":{"effort":"low"}}`, wantLevel: "low"},
+		{name: "argon medium", model: "gemini-4-argon", claudeBody: `{"output_config":{"effort":"medium"}}`, wantLevel: "medium"},
+		{name: "argon medium budget", model: "gemini-4-argon", claudeBody: `{"thinking":{"type":"enabled","budget_tokens":4096}}`, wantLevel: "medium"},
+		{name: "argon high", model: "gemini-4-argon", claudeBody: `{"output_config":{"effort":"high"}}`, wantLevel: "high"},
+		{name: "argon xhigh clamps to high", model: "gemini-4-argon", claudeBody: `{"output_config":{"effort":"xhigh"}}`, wantLevel: "high"},
+		{name: "argon cyber permissive medium", model: "gemini-4-argon-cyber-permissive", claudeBody: `{"output_config":{"effort":"medium"}}`, wantLevel: "medium"},
+		{name: "hydrogen low", model: "gemini-4-hydrogen", claudeBody: `{"output_config":{"effort":"low"}}`, wantLevel: "low"},
+		{name: "hydrogen medium", model: "models/gemini-4-hydrogen", claudeBody: `{"output_config":{"effort":"medium"}}`, wantLevel: "medium"},
+		{name: "hydrogen medium budget", model: "gemini-4-hydrogen", claudeBody: `{"thinking":{"type":"enabled","budget_tokens":4096}}`, wantLevel: "medium"},
+		{name: "hydrogen high", model: "gemini-4-hydrogen", claudeBody: `{"output_config":{"effort":"high"}}`, wantLevel: "high"},
+		{name: "hydrogen xhigh", model: "gemini-4-hydrogen", claudeBody: `{"output_config":{"effort":"xhigh"}}`, wantLevel: "xhigh"},
+		{name: "hydrogen max maps to xhigh", model: "gemini-4-hydrogen", claudeBody: `{"output_config":{"effort":"max"}}`, wantLevel: "xhigh"},
+		{name: "hydrogen preview xhigh", model: "gemini-4-hydrogen-preview", claudeBody: `{"output_config":{"effort":"xhigh"}}`, wantLevel: "xhigh"},
+		{name: "hydrogen disabled maps to low", model: "gemini-4-hydrogen", claudeBody: `{"thinking":{"type":"disabled"}}`, wantLevel: "low"},
+		{name: "hydrogen tiered suffix keeps name tier", model: "gemini-4-hydrogen-xhigh", claudeBody: `{"output_config":{"effort":"low"}}`, includeThoughts: true, wantThoughts: true},
+		{name: "neon low", model: "gemini-4-neon", claudeBody: `{"output_config":{"effort":"low"}}`, wantLevel: "low"},
+		{name: "neon medium", model: "models/gemini-4-neon", claudeBody: `{"output_config":{"effort":"medium"}}`, wantLevel: "medium"},
+		{name: "neon high", model: "gemini-4-neon", claudeBody: `{"output_config":{"effort":"high"}}`, wantLevel: "high"},
+		{name: "neon xhigh", model: "gemini-4-neon", claudeBody: `{"output_config":{"effort":"xhigh"}}`, wantLevel: "xhigh"},
+		{name: "neon max maps to xhigh", model: "gemini-4-neon", claudeBody: `{"output_config":{"effort":"max"}}`, wantLevel: "xhigh"},
+		{name: "neon disabled maps to low", model: "gemini-4-neon", claudeBody: `{"thinking":{"type":"disabled"}}`, wantLevel: "low"},
 		{name: "medium on unverified pro becomes high", model: "gemini-3.5-pro", claudeBody: `{"output_config":{"effort":"medium"}}`, wantLevel: "high"},
 		{name: "medium on flash lite", model: "gemini-3.1-flash-lite", claudeBody: `{"output_config":{"effort":"medium"}}`, wantLevel: "medium"},
 		{name: "tier suffix model keeps name tier", model: "gemini-4-argon-high", claudeBody: `{"output_config":{"effort":"low"}}`, includeThoughts: true, wantThoughts: true},
@@ -370,4 +390,50 @@ func TestGeminiMessagesForward_SignatureRetryKeepsClientThinkingParams(t *testin
 		require.True(t, cfg.Get("includeThoughts").Bool(), "request %d: %s", i, cfg.Raw)
 	}
 	require.Equal(t, "low", optionalStringValue(result.ReasoningEffort))
+}
+
+func TestGeminiForwardAsChatCompletions_Gemini4EffortTiers(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	tests := []struct {
+		name      string
+		model     string
+		effort    string
+		wantLevel string
+	}{
+		{"hydrogen low", "gemini-4-hydrogen", "low", "low"},
+		{"hydrogen medium", "gemini-4-hydrogen", "medium", "medium"},
+		{"hydrogen high", "gemini-4-hydrogen", "high", "high"},
+		{"hydrogen xhigh", "gemini-4-hydrogen", "xhigh", "xhigh"},
+		{"neon low", "gemini-4-neon", "low", "low"},
+		{"neon medium", "gemini-4-neon", "medium", "medium"},
+		{"neon high", "gemini-4-neon", "high", "high"},
+		{"neon xhigh", "gemini-4-neon", "xhigh", "xhigh"},
+		{"carbon low", "gemini-4-carbon", "low", "low"},
+		{"carbon medium", "gemini-4-carbon", "medium", "medium"},
+		{"carbon high", "gemini-4-carbon", "high", "high"},
+		{"carbon xhigh clamps to high", "gemini-4-carbon", "xhigh", "high"},
+		{"argon low", "gemini-4-argon", "low", "low"},
+		{"argon medium", "gemini-4-argon", "medium", "medium"},
+		{"argon high", "gemini-4-argon", "high", "high"},
+		{"argon xhigh clamps to high", "gemini-4-argon", "xhigh", "high"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			upstream := &queuedHTTPUpstreamStub{responses: []*http.Response{{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(`{"candidates":[{"content":{"parts":[{"text":"ok"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":1}}`)),
+			}}}
+			svc := &GeminiMessagesCompatService{httpUpstream: upstream, cfg: &config.Config{}}
+			body := []byte(`{"model":"` + tt.model + `","reasoning_effort":"` + tt.effort + `","messages":[{"role":"user","content":"hi"}]}`)
+			c, recorder := newAntigravityCompatContext(http.MethodPost, "/v1/chat/completions", body)
+
+			result, err := svc.ForwardAsChatCompletions(context.Background(), c, geminiCompatThinkingTestAccount(), body)
+			require.NoError(t, err)
+			require.Equal(t, http.StatusOK, recorder.Code)
+			require.Len(t, upstream.requestBodies, 1)
+			require.Equal(t, tt.wantLevel, gjson.GetBytes(upstream.requestBodies[0], "generationConfig.thinkingConfig.thinkingLevel").String())
+			require.Equal(t, tt.wantLevel, optionalStringValue(result.ReasoningEffort))
+		})
+	}
 }
