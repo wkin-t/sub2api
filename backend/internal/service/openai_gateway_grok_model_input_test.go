@@ -286,3 +286,33 @@ func TestGrokDecoderCompatibility422FailsOverWithoutCooldown(t *testing.T) {
 	require.False(t, isGrokDecoderCompatibilityError(http.StatusUnprocessableEntity, []byte(`{"error":"messages[1].content is required"}`)))
 	require.False(t, isGrokDecoderCompatibilityError(http.StatusBadRequest, body))
 }
+
+func TestSanitizeGrokResponsesModelInputEnsuresReasoningSummaryArray(t *testing.T) {
+	body := []byte(`{
+		"model":"grok-4.7",
+		"input":[
+			{"type":"reasoning","encrypted_content":"enc_missing"},
+			{"type":"reasoning","encrypted_content":"enc_null","summary":null},
+			{"type":"reasoning","encrypted_content":"enc_bad","summary":"bad"},
+			{"type":"reasoning","encrypted_content":"enc_empty","summary":[]},
+			{"type":"reasoning","encrypted_content":"enc_keep","summary":[{"type":"summary_text","text":"keep"}]}
+		]}`)
+
+	sanitized, err := sanitizeGrokResponsesModelInput(body)
+	require.NoError(t, err)
+	for i := 0; i < 4; i++ {
+		summary := gjson.GetBytes(sanitized, "input."+strconv.Itoa(i)+".summary")
+		require.True(t, summary.IsArray(), "index %d summary should be array", i)
+		require.Equal(t, "[]", summary.Raw, "index %d summary should be empty array", i)
+	}
+	require.Equal(t, "keep", gjson.GetBytes(sanitized, "input.4.summary.0.text").String())
+
+	patched, err := patchGrokResponsesBody(body, "grok-4.7")
+	require.NoError(t, err)
+	for i := 0; i < 4; i++ {
+		summary := gjson.GetBytes(patched, "input."+strconv.Itoa(i)+".summary")
+		require.True(t, summary.IsArray(), "patched index %d summary should be array", i)
+		require.Equal(t, "[]", summary.Raw, "patched index %d summary should stay empty array", i)
+	}
+	require.Equal(t, "keep", gjson.GetBytes(patched, "input.4.summary.0.text").String())
+}

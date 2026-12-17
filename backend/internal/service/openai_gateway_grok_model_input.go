@@ -129,6 +129,11 @@ func sanitizeGrokResponsesModelInput(body []byte) ([]byte, error) {
 			if content, exists := item["content"]; exists && content == nil {
 				delete(item, "content")
 			}
+			// xAI's Rust decoder rejects reasoning items missing a summary array;
+			// normalize before sanitizeGrokReasoningNullContent strips explicit nulls.
+			if _, ok := item["summary"].([]any); !ok {
+				item["summary"] = []any{}
+			}
 		} else if itemType == "function_call" {
 			name := strings.TrimSpace(grokStringValue(item["name"]))
 			arguments := item["arguments"]

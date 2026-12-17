@@ -3,6 +3,7 @@ package apicompat
 import (
 	"encoding/base64"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -196,6 +197,54 @@ func TestAnthropicToResponses_ThinkingSignatureBecomesReasoning(t *testing.T) {
 	assert.Equal(t, "enc-rs-1", items[1].EncryptedContent)
 	assert.Equal(t, "assistant", items[2].Role)
 	assert.Equal(t, "function_call", items[3].Type)
+
+	var rawItems []map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(resp.Input, &rawItems))
+	require.GreaterOrEqual(t, len(rawItems), 4)
+	require.Equal(t, "[]", string(rawItems[1]["summary"]))
+	for _, idx := range []int{0, 2, 3} {
+		_, hasSummary := rawItems[idx]["summary"]
+		assert.False(t, hasSummary, "non-reasoning item at index %d should omit summary", idx)
+	}
+}
+
+func TestResponsesInputItem_ReasoningSummaryJSONRoundTrip(t *testing.T) {
+	valItem := ResponsesInputItem{
+		Type:             "reasoning",
+		EncryptedContent: "enc-val",
+	}
+	valJSON, err := json.Marshal(valItem)
+	require.NoError(t, err)
+	assert.Equal(t, 1, strings.Count(string(valJSON), `"summary":`))
+	require.JSONEq(t, `{"type":"reasoning","encrypted_content":"enc-val","summary":[]}`, string(valJSON))
+
+	ptrItem := &ResponsesInputItem{
+		Type:             "reasoning",
+		EncryptedContent: "enc-ptr",
+		Summary:          []ResponsesSummary{},
+	}
+	ptrJSON, err := json.Marshal(ptrItem)
+	require.NoError(t, err)
+	assert.Equal(t, 1, strings.Count(string(ptrJSON), `"summary":`))
+	require.JSONEq(t, `{"type":"reasoning","encrypted_content":"enc-ptr","summary":[]}`, string(ptrJSON))
+
+	var decodedEmpty ResponsesInputItem
+	require.NoError(t, json.Unmarshal(ptrJSON, &decodedEmpty))
+	reencodedEmpty, err := json.Marshal(decodedEmpty)
+	require.NoError(t, err)
+	require.JSONEq(t, `{"type":"reasoning","encrypted_content":"enc-ptr","summary":[]}`, string(reencodedEmpty))
+
+	populatedJSON := []byte(`{"type":"reasoning","encrypted_content":"enc-full","summary":[{"type":"summary_text","text":"keep"}]}`)
+	var decodedPopulated ResponsesInputItem
+	require.NoError(t, json.Unmarshal(populatedJSON, &decodedPopulated))
+	reencodedPopulated, err := json.Marshal(decodedPopulated)
+	require.NoError(t, err)
+	assert.Equal(t, 1, strings.Count(string(reencodedPopulated), `"summary":`))
+	require.JSONEq(t, string(populatedJSON), string(reencodedPopulated))
+
+	msgJSON, err := json.Marshal(ResponsesInputItem{Type: "message", Role: "user", Content: json.RawMessage(`"hi"`)})
+	require.NoError(t, err)
+	assert.NotContains(t, string(msgJSON), `"summary"`)
 }
 
 func TestAnthropicToResponses_ForeignReasoningEnvelopePreservesToolHistory(t *testing.T) {

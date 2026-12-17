@@ -386,7 +386,8 @@ type ResponsesInputItem struct {
 	Content json.RawMessage `json:"content,omitempty"` // string or []ResponsesContentPart
 
 	// type=reasoning (multi-turn replay of encrypted reasoning)
-	EncryptedContent string `json:"encrypted_content,omitempty"`
+	EncryptedContent string             `json:"encrypted_content,omitempty"`
+	Summary          []ResponsesSummary `json:"summary,omitempty"`
 
 	// type=function_call
 	CallID    string `json:"call_id,omitempty"`
@@ -397,6 +398,23 @@ type ResponsesInputItem struct {
 	// type=function_call_output
 	Output    string `json:"output,omitempty"`
 	outputRaw json.RawMessage
+}
+
+// MarshalJSON always emits summary as a JSON array on reasoning items because
+// strict Responses API decoders (e.g. xAI Grok) reject missing summary fields,
+// while Go's omitempty would drop an empty slice.
+func (i ResponsesInputItem) MarshalJSON() ([]byte, error) {
+	type alias ResponsesInputItem
+	if i.Type == "reasoning" && len(i.Summary) == 0 {
+		return json.Marshal(struct {
+			alias
+			Summary []ResponsesSummary `json:"summary"`
+		}{
+			alias:   alias(i),
+			Summary: []ResponsesSummary{},
+		})
+	}
+	return json.Marshal(alias(i))
 }
 
 func (i *ResponsesInputItem) UnmarshalJSON(data []byte) error {
