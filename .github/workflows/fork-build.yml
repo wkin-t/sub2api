@@ -1,0 +1,240 @@
+name: Fork CI & Package
+
+on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+  workflow_dispatch:
+    inputs:
+      run_integration:
+        description: 'Run backend integration tests (make test-integration)'
+        required: false
+        type: boolean
+        default: true
+      publish_ghcr:
+        description: 'Build and push linux/amd64 image to ghcr.io'
+        required: false
+        type: boolean
+        default: true
+
+concurrency:
+  group: fork-build-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
+
+permissions:
+  contents: read
+
+jobs:
+  verify-backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: backend/go.mod
+          check-latest: false
+          cache: true
+          cache-dependency-path: backend/go.sum
+
+      - name: Run backend unit tests
+        working-directory: backend
+        run: make test-unit
+
+  verify-integration:
+    if: ${{ github.event_name == 'push' || inputs.run_integration == true }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: backend/go.mod
+          check-latest: false
+          cache: true
+          cache-dependency-path: backend/go.sum
+
+      - name: Run backend integration tests
+        working-directory: backend
+        run: make test-integration
+
+  build-frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 9
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: 'pnpm'
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: pnpm install --frozen-lockfile
+
+      - name: Run frontend lint, typecheck, and critical tests
+        run: make test-frontend
+
+      - name: Build embedded frontend assets
+        working-directory: frontend
+        run: pnpm run build
+
+      - name: Upload frontend dist artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: frontend-dist
+          path: backend/internal/web/dist/
+          if-no-files-found: error
+          retention-days: 1
+
+  package-linux-amd64:
+    needs: [verify-backend, verify-integration, build-frontend]
+    if: ${{ !failure() && !cancelled() && needs.verify-backend.result == 'success' && needs.build-frontend.result == 'success' && (needs.verify-integration.result == 'success' || needs.verify-integration.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      short_sha: ${{ steps.meta.outputs.short_sha }}
+      owner_lower: ${{ steps.meta.outputs.owner_lower }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: frontend-dist
+          path: backend/internal/web/dist/
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: backend/go.mod
+          check-latest: false
+          cache: true
+          cache-dependency-path: backend/go.sum
+
+      - name: Resolve version and build metadata
+        id: meta
+        run: |
+          VERSION="$(./backend/scripts/resolve-version.sh)"
+          SHORT_SHA="${GITHUB_SHA::9}"
+          BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          OWNER="${GITHUB_REPOSITORY_OWNER}"
+          {
+            echo "version=${VERSION}"
+            echo "short_sha=${SHORT_SHA}"
+            echo "build_date=${BUILD_DATE}"
+            echo "owner_lower=${OWNER,,}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Build linux/amd64 sub2api binary
+        working-directory: backend
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          SHORT_SHA: ${{ steps.meta.outputs.short_sha }}
+          BUILD_DATE: ${{ steps.meta.outputs.build_date }}
+        run: |
+          mkdir -p ../dist
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build \
+            -tags embed \
+            -trimpath \
+            -ldflags="-s -w -X main.Version=${VERSION} -X main.Commit=${SHORT_SHA} -X main.Date=${BUILD_DATE} -X main.BuildType=release" \
+            -o ../dist/sub2api \
+            ./cmd/server
+          chmod +x ../dist/sub2api
+
+      - name: Smoke check binary
+        run: |
+          ./dist/sub2api -version
+          test "$(./dist/sub2api -graceful-check)" = "sub2api-graceful-v1"
+
+      - name: Create incremental deploy bundle
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          SHORT_SHA: ${{ steps.meta.outputs.short_sha }}
+        run: |
+          mkdir -p bundle/resources/model-pricing release-bundle
+          cp dist/sub2api bundle/sub2api
+          cp backend/resources/model-pricing/model_prices_and_context_window.json \
+            bundle/resources/model-pricing/model_prices_and_context_window.json
+          cat > bundle/Dockerfile <<EOF
+          FROM sub2api:0.2.24-vertex-cf4ee2107
+          LABEL org.opencontainers.image.revision="${SHORT_SHA}"
+          LABEL org.opencontainers.image.version="${VERSION}"
+          COPY --chown=1000:1000 --chmod=755 sub2api /app/sub2api
+          COPY --chown=1000:1000 resources/model-pricing/model_prices_and_context_window.json /app/resources/model-pricing/model_prices_and_context_window.json
+          EOF
+          ARCHIVE="sub2api-${VERSION}-${SHORT_SHA}-linux-amd64.tar.gz"
+          tar -C bundle -czf "release-bundle/${ARCHIVE}" sub2api Dockerfile resources
+          (
+            cd release-bundle
+            md5sum "${ARCHIVE}" > "${ARCHIVE}.md5"
+            sha256sum "${ARCHIVE}" > "${ARCHIVE}.sha256"
+          )
+
+      - name: Upload incremental deploy bundle
+        uses: actions/upload-artifact@v7
+        with:
+          name: sub2api-linux-amd64-bundle-${{ steps.meta.outputs.version }}-${{ steps.meta.outputs.short_sha }}
+          path: release-bundle/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload linux/amd64 binary for GHCR job
+        uses: actions/upload-artifact@v7
+        with:
+          name: sub2api-linux-amd64-bin
+          path: dist/sub2api
+          if-no-files-found: error
+          retention-days: 1
+
+  publish-ghcr:
+    needs: [package-linux-amd64]
+    if: ${{ github.event_name == 'push' || inputs.publish_ghcr == true }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: sub2api-linux-amd64-bin
+          path: .
+
+      - name: Ensure binary is executable
+        run: chmod 755 sub2api
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push linux/amd64 GHCR image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile.goreleaser
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ghcr.io/${{ needs.package-linux-amd64.outputs.owner_lower }}/sub2api:${{ needs.package-linux-amd64.outputs.version }}-${{ needs.package-linux-amd64.outputs.short_sha }}
+            ghcr.io/${{ needs.package-linux-amd64.outputs.owner_lower }}/sub2api:fork-latest
+          labels: |
+            org.opencontainers.image.version=${{ needs.package-linux-amd64.outputs.version }}
+            org.opencontainers.image.revision=${{ needs.package-linux-amd64.outputs.short_sha }}
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
