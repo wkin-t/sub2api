@@ -47,10 +47,6 @@ func writeOpenAIModelsError(c *gin.Context, status int, errorType, message strin
 	c.JSON(status, gin.H{"error": gin.H{"type": errorType, "message": message}})
 }
 
-func writeOpenAIModelsResponse(c *gin.Context, manifest *service.OpenAIModelsResponse) {
-	writeOpenAIModelsResponseWithConfig(c, manifest, nil)
-}
-
 func writeOpenAIModelsResponseWithConfig(c *gin.Context, manifest *service.OpenAIModelsResponse, cfg *config.Config) {
 	if c.Param("model") != "" {
 		writeRetrievedModel(c, manifest.Body)

@@ -17,8 +17,8 @@ const (
 	openAIModelsZstdMaxEntries    = 64
 	openAIModelsZstdMaxTotalBytes = 8 << 20
 	// 2 MiB 窗口足以覆盖整份 Codex 模型清单中的跨模型重复 prompt，同时兼容严格解码器上限。
-	openAIModelsZstdWindowSize       = 2 << 20
-	openAIModelsZstdMaxEncodeConc    = 2
+	openAIModelsZstdWindowSize    = 2 << 20
+	openAIModelsZstdMaxEncodeConc = 2
 )
 
 type openAIModelsZstdCacheEntry struct {

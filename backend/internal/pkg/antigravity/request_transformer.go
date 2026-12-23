@@ -777,16 +777,11 @@ func isAntigravityOpusHighTierModel(model string) bool {
 func parseGemini4ThinkingLevelModel(model string) (isGemini4Level, bareModel, allowXHigh bool) {
 	name := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(model)), "models/")
 	switch {
-	case name == "gemini-4-hydrogen" || strings.HasPrefix(name, "gemini-4-hydrogen-"):
-		isGemini4Level = true
+	case name == "gemini-4-hydrogen" || strings.HasPrefix(name, "gemini-4-hydrogen-"),
+		name == "gemini-4-neon" || strings.HasPrefix(name, "gemini-4-neon-"):
 		allowXHigh = true
-	case name == "gemini-4-neon" || strings.HasPrefix(name, "gemini-4-neon-"):
-		isGemini4Level = true
-		allowXHigh = true
-	case name == "gemini-4-carbon" || strings.HasPrefix(name, "gemini-4-carbon-"):
-		isGemini4Level = true
-	case name == "gemini-4-argon" || strings.HasPrefix(name, "gemini-4-argon-"):
-		isGemini4Level = true
+	case name == "gemini-4-carbon" || strings.HasPrefix(name, "gemini-4-carbon-"),
+		name == "gemini-4-argon" || strings.HasPrefix(name, "gemini-4-argon-"):
 	default:
 		return false, false, false
 	}
