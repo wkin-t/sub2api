@@ -287,32 +287,28 @@ func TestGrokDecoderCompatibility422FailsOverWithoutCooldown(t *testing.T) {
 	require.False(t, isGrokDecoderCompatibilityError(http.StatusBadRequest, body))
 }
 
-func TestSanitizeGrokResponsesModelInputEnsuresReasoningSummaryArray(t *testing.T) {
-	body := []byte(`{
-		"model":"grok-4.7",
-		"input":[
-			{"type":"reasoning","encrypted_content":"enc_missing"},
-			{"type":"reasoning","encrypted_content":"enc_null","summary":null},
-			{"type":"reasoning","encrypted_content":"enc_bad","summary":"bad"},
-			{"type":"reasoning","encrypted_content":"enc_empty","summary":[]},
-			{"type":"reasoning","encrypted_content":"enc_keep","summary":[{"type":"summary_text","text":"keep"}]}
-		]}`)
-
-	sanitized, err := sanitizeGrokResponsesModelInput(body)
-	require.NoError(t, err)
-	for i := 0; i < 4; i++ {
-		summary := gjson.GetBytes(sanitized, "input."+strconv.Itoa(i)+".summary")
-		require.True(t, summary.IsArray(), "index %d summary should be array", i)
-		require.Equal(t, "[]", summary.Raw, "index %d summary should be empty array", i)
-	}
-	require.Equal(t, "keep", gjson.GetBytes(sanitized, "input.4.summary.0.text").String())
+func TestSanitizeGrokResponsesModelInputEnsuresReasoningSummary(t *testing.T) {
+	body := []byte(`{"input":[
+		{"type":"message","role":"user","content":"hi"},
+		{"type":"reasoning","encrypted_content":"enc-missing-summary"},
+		{"type":"reasoning","encrypted_content":"enc-null-summary","summary":null},
+		{"type":"reasoning","encrypted_content":"enc-malformed-summary","summary":"invalid"},
+		{"type":"reasoning","encrypted_content":"enc-keep-summary","summary":[{"type":"summary_text","text":"keep"}]},
+		{"type":"message","role":"user","content":"again"}
+	]}`)
 
 	patched, err := patchGrokResponsesBody(body, "grok-4.7")
 	require.NoError(t, err)
-	for i := 0; i < 4; i++ {
-		summary := gjson.GetBytes(patched, "input."+strconv.Itoa(i)+".summary")
-		require.True(t, summary.IsArray(), "patched index %d summary should be array", i)
-		require.Equal(t, "[]", summary.Raw, "patched index %d summary should stay empty array", i)
-	}
-	require.Equal(t, "keep", gjson.GetBytes(patched, "input.4.summary.0.text").String())
+
+	require.Equal(t, "enc-missing-summary", gjson.GetBytes(patched, "input.1.encrypted_content").String())
+	require.JSONEq(t, `[]`, gjson.GetBytes(patched, "input.1.summary").Raw)
+
+	require.Equal(t, "enc-null-summary", gjson.GetBytes(patched, "input.2.encrypted_content").String())
+	require.JSONEq(t, `[]`, gjson.GetBytes(patched, "input.2.summary").Raw)
+
+	require.Equal(t, "enc-malformed-summary", gjson.GetBytes(patched, "input.3.encrypted_content").String())
+	require.JSONEq(t, `[]`, gjson.GetBytes(patched, "input.3.summary").Raw)
+
+	require.Equal(t, "enc-keep-summary", gjson.GetBytes(patched, "input.4.encrypted_content").String())
+	require.JSONEq(t, `[{"type":"summary_text","text":"keep"}]`, gjson.GetBytes(patched, "input.4.summary").Raw)
 }

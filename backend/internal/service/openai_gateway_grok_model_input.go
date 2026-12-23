@@ -129,8 +129,8 @@ func sanitizeGrokResponsesModelInput(body []byte) ([]byte, error) {
 			if content, exists := item["content"]; exists && content == nil {
 				delete(item, "content")
 			}
-			// xAI's Rust decoder rejects reasoning items missing a summary array;
-			// normalize before sanitizeGrokReasoningNullContent strips explicit nulls.
+			// xAI's ModelInput decoder requires summary on every reasoning item
+			// (e.g. Anthropic thinking blocks with signature convert without one).
 			if _, ok := item["summary"].([]any); !ok {
 				item["summary"] = []any{}
 			}
